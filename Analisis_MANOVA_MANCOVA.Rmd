@@ -1,0 +1,275 @@
+---
+title: "Analisis MANOVA dan MANCOVA untuk Mengkaji Pengaruh Faktor Demografis terhadap Perilaku Konsumsi Pelanggan"
+author:
+  - name: "Refochella Florentine Gwacevo P.	(24031554045)"
+  - name: "Stella Dagatha	(24031554080)"
+  - name: "Gita Nurani (24031554122)"
+  - name: "Nadia Zahra Yuvina (24031554192)"
+date: "Kelas 2024A"
+output: html_document
+---
+
+```{r setup}
+# Setup awal
+knitr::opts_chunk$set(echo = TRUE)
+options(repos = c(CRAN = "https://cloud.r-project.org"))
+
+# Install & load packages
+packages <- c("readr","dplyr","tidyr","psych","car","multcomp","biotools", "GGally", "rstatix" )
+install.packages(setdiff(packages, rownames(installed.packages())), dependencies=TRUE)
+lapply(packages, library, character.only = TRUE)
+```
+
+
+
+
+# Import dan Cek Data
+```{r}
+data <- read.table("C:/Users/ella/Downloads/Anmul_Modul2/marketing_campaign.csv",
+                   sep="\t", header=TRUE)
+
+# Lihat data awal
+head(data)
+str(data)
+summary(data)
+```
+
+
+
+
+# Data cleaning
+```{r}
+# Hapus missing values
+data <- tidyr::drop_na(data, Income, MntWines, MntMeatProducts,
+                       Education, Marital_Status, Kidhome)
+
+# Hitung umur
+data$Age <- 2024 - data$Year_Birth
+
+# Pastikan faktor
+data$Education <- as.factor(data$Education)
+data$Marital_Status <- dplyr::recode(data$Marital_Status,
+                                     "Alone"="Single", "YOLO"="Single", "Absurd"="Single")
+data$Marital_Status <- as.factor(data$Marital_Status)
+data$Kidhome <- as.factor(data$Kidhome)
+
+# Pilih kolom final
+data_final <- dplyr::select(data,
+                            MntWines, MntMeatProducts,
+                            Education, Marital_Status, Kidhome,
+                            Income, Age)
+
+# Pastikan DV numeric
+data_final$MntWines <- as.numeric(data_final$MntWines)
+data_final$MntMeatProducts <- as.numeric(data_final$MntMeatProducts)
+```
+
+
+
+
+# Cek Observasi dan Asumsi
+Indepedensi Observasi
+```{r}
+cat("Independensi diasumsikan karena data berasal dari individu berbeda.\n")
+```
+
+
+Normalitas
+```{r}
+# Shapiro-Wilk per grup Education
+data_final %>%
+  group_by(Education) %>%
+  shapiro_test(MntWines)
+
+data_final %>%
+  group_by(Education) %>%
+  shapiro_test(MntMeatProducts)
+
+```
+
+
+Korelasi antar Variabel Dependen
+```{r}
+cor(data_final[, c("MntWines","MntMeatProducts")])
+```
+
+
+Uji Linearitas (Scatterplot)
+```{r}
+GGally::ggpairs(data_final, columns=c("MntWines","MntMeatProducts"),
+                mapping=ggplot2::aes(color=Education))
+GGally::ggpairs(data_final, columns=c("MntWines","MntMeatProducts"),
+                mapping=ggplot2::aes(color=Marital_Status))
+```
+
+
+Homogenitas Varians (Levene Test)
+```{r}
+leveneTest(MntWines ~ Education, data = data_final)
+leveneTest(MntMeatProducts ~ Education, data = data_final)
+
+leveneTest(MntWines ~ Marital_Status, data = data_final)
+leveneTest(MntMeatProducts ~ Marital_Status, data = data_final)
+```
+
+
+Uji Homogenitas Matriks Kovarians (Box's M Test) 
+```{r}
+# Hapus NA dulu
+data_box <- na.omit(data_final)
+
+# Buat grup interaksi
+data_box$group <- interaction(data_box$Education, data_box$Marital_Status)
+
+# Cek jumlah tiap grup
+group_count <- table(data_box$group)
+
+# Ambil hanya grup dengan >= 3 data
+valid_group <- names(group_count[group_count >= 3])
+
+# Filter data
+data_box_filtered <- data_box[data_box$group %in% valid_group, ]
+
+# Jalankan Box's M
+boxM(data_box_filtered[, c("MntWines","MntMeatProducts")],
+     data_box_filtered$group)
+```
+
+
+
+
+# One-Way MANOVA (Pillai's Trace)
+```{r}
+manova_oneway <- manova(
+  cbind(MntWines, MntMeatProducts) ~ Education,
+  data = data_final
+)
+
+summary(manova_oneway, test="Pillai")
+summary.aov(manova_oneway)
+
+# Post-hoc jika >2 level
+if(length(levels(data_final$Education)) > 2){
+  TukeyHSD(aov(MntWines ~ Education, data = data_final))
+  TukeyHSD(aov(MntMeatProducts ~ Education, data = data_final))
+}
+```
+
+
+
+
+# Two-Way MANOVA (Pillai's Trace)
+```{r}
+manova_twoway <- manova(
+  cbind(MntWines, MntMeatProducts) ~ Education * Marital_Status,
+  data = data_final
+)
+
+summary(manova_twoway, test="Pillai")
+summary.aov(manova_twoway)
+
+# Post-hoc Education
+if(length(levels(data_final$Education)) > 2){
+  TukeyHSD(aov(MntWines ~ Education, data = data_final))
+  TukeyHSD(aov(MntMeatProducts ~ Education, data = data_final))
+}
+
+# Post-hoc Marital_Status
+if(length(levels(data_final$Marital_Status)) > 2){
+  TukeyHSD(aov(MntWines ~ Marital_Status, data = data_final))
+  TukeyHSD(aov(MntMeatProducts ~ Marital_Status, data = data_final))
+}
+
+# Visualisasi interaksi
+interaction.plot(data_final$Education, data_final$Marital_Status, data_final$MntWines)
+interaction.plot(data_final$Education, data_final$Marital_Status, data_final$MntMeatProducts)
+```
+
+
+
+
+# Three-Way MANOVA
+```{r}
+manova_threeway <- manova(
+  cbind(MntWines, MntMeatProducts) ~ Education * Marital_Status * Kidhome,
+  data = data_final
+)
+summary(manova_threeway, test="Pillai")
+summary.aov(manova_threeway)
+```
+
+
+
+
+# Uji Asumsi (MANCOVA)
+Multikolinearitas Covariate
+```{r}
+cor(data_final[, c("Age","Income")])
+```
+
+
+Homogenitas Regression Slope
+```{r}
+anova(lm(MntWines ~ Education * Age, data = data_final))
+anova(lm(MntMeatProducts ~ Education * Age, data = data_final))
+
+anova(lm(MntWines ~ Education * Income, data = data_final))
+anova(lm(MntMeatProducts ~ Education * Income, data = data_final))
+```
+
+
+Validasi Interaksi Covariate
+```{r}
+mancova_interaction <- manova(
+  cbind(MntWines, MntMeatProducts) ~ Education * Age + Education * Income,
+  data = data_final
+)
+
+summary(mancova_interaction)
+```
+
+
+
+# Analisis MANCOVA
+```{r}
+mancova_model <- manova(
+  cbind(MntWines, MntMeatProducts) ~
+    Education * Marital_Status + Age + Income,
+  data = data_final
+)
+
+summary(mancova_model, test = "Pillai")
+summary.aov(mancova_model)
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
